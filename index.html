@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-X9tbjq4NZsP2eWsKerqYU90V4VmQS0ajJkyGui6JEqc='; base-uri 'none'; form-action 'none'">
+<title>Back to Chivi</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5dadd, #3a4246); --main: light-dark(#0b6b72, #3aa3ab); --on: light-dark(#fff, #06191b) }
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: light-dark(#f3f5f6, #14191b); color: light-dark(#14191b, #e8ecee) }
+main { box-sizing: border-box; width: min(34rem, 100% - 2rem); margin: 1rem; padding: 1.5rem; border: 1px solid var(--line); border-radius: 10px; background: light-dark(#fff, #1d2427) }
+h1 { font-size: 1.3rem; margin: 0 0 .5rem }
+#at { font: 1.05rem/1.4 ui-monospace, monospace; overflow-wrap: anywhere; padding: .75rem; border: 1px solid var(--line); border-radius: 6px }
+button { font: inherit; padding: .5rem 1rem; border-radius: 6px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer }
+button.go { background: var(--main); border-color: var(--main); color: var(--on) }
+[hidden] { display: none }
+</style>
+</head>
+<body>
+<main>
+<section id="ask" hidden>
+<h1>Is this your Chivi?</h1>
+<p>After the sign-in at Google you will be sent to this address:</p>
+<p id="at"></p>
+<p>Go on only if it is the address at which you use Chivi, and you have just begun a sign-in there. You are asked once for each address in this browser.</p>
+<button class="go" id="yes">Yes, go on</button> <button id="no">No, stop</button>
+</section>
+<section id="stop" hidden><h1>Stopped</h1><p>Nothing was passed on. You can close this page.</p></section>
+<section id="bad" hidden><h1>This does not lead to a Chivi</h1><p>Begin the sign-in again in Chivi.</p></section>
+<section id="lost" hidden><h1>This sign-in did not begin here</h1><p>Finish a sign-in in the same browser and the same tab in which you began it. Nothing was passed on; begin again in Chivi.</p></section>
+<section id="memory" hidden><h1>This page may not remember anything</h1><p>Your browser blocks its storage, so it cannot lead you back. Allow it for this page, then begin again in Chivi.</p></section>
+<section id="about" hidden>
+<h1>The way back to Chivi</h1>
+<p>Chivi runs on a computer of your own, which has no public name. Providers such as Google send you here after a sign-in, and this page sends your browser on to your Chivi.</p>
+<p>The address of your Chivi stays in this browser: neither the provider nor the host of this page is told. The host can see, as with any page, from where you visit it, and a code of the provider that is of no use without your Chivi.</p>
+<button id="forget">Forget my Chivi</button> <span id="done" role="status"></span>
+</section>
+<noscript><h1>The way back to Chivi</h1><p>This page needs JavaScript to send you on.</p></noscript>
+</main>
+<script>
+'use strict'
+// Chivi opens this page with "#home=ADDRESS&to=PAGE OF THE PROVIDER". What stands
+// behind # is never sent over the network. The provider comes back with
+// "?state=…&code=…", and the browser still knows which address belongs to it.
+const show = id => { document.getElementById(id).hidden = false }, on = (id, f) => document.getElementById(id).addEventListener('click', f)
+const read = (store, key) => { const s = store.getItem(key); try { return JSON.parse(s) ?? {} } catch { return {} } }
+const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1))
+history.replaceState(null, '', location.pathname) // nothing of it stays in the address
+addEventListener('hashchange', () => location.reload())
+
+const parse = s => { try { return new URL(s) } catch { return undefined } }
+// google says whether this is Google's page for a sign-in that ends here, and no other page of it.
+function google(to) {
+  const p = to?.searchParams
+  return to?.origin === 'https://accounts.google.com' && to.pathname === '/o/oauth2/v2/auth' && !to.username && !to.password && !!p.get('state') && p.getAll('response_type').join() === 'code' && p.getAll('redirect_uri').join() === location.origin + location.pathname
+}
+// Without the memory of the browser, the way home cannot be kept.
+const tried = f => { try { f() } catch { for (const s of document.querySelectorAll('section')) s.hidden = true; show('memory') } }
+function begin() {
+  const home = h.get('home'), u = parse(home), to = parse(h.get('to'))
+  if (u?.protocol !== 'https:' || u.origin !== home || !google(to)) return show('bad')
+  const go = () => { sessionStorage.setItem('way', JSON.stringify({ state: to.searchParams.get('state'), home })); location.replace(to.href) }
+  const known = read(localStorage, 'chivi')
+  if (Object.hasOwn(known, home)) return go()
+  document.getElementById('at').textContent = home
+  show('ask')
+  on('yes', () => tried(() => { localStorage.setItem('chivi', JSON.stringify({ ...known, [home]: true })); go() }))
+  on('no', () => { document.getElementById('ask').hidden = true; show('stop') })
+}
+function end() {
+  const way = read(sessionStorage, 'way')
+  sessionStorage.removeItem('way')
+  if (!way.home || way.state !== q.get('state')) return show('lost')
+  const back = new URLSearchParams()
+  for (const k of ['state', 'code', 'iss', 'error']) if (q.has(k)) back.set(k, q.get(k))
+  location.replace(way.home + '/?' + back)
+}
+if (window.top !== window.self) show('bad') // nobody may lay this page under another one
+else if (h.has('home')) tried(begin)
+else if (q.has('state')) tried(end)
+else {
+  show('about')
+  on('forget', () => tried(() => { localStorage.removeItem('chivi'); document.getElementById('done').textContent = 'Forgotten.' }))
+}
+</script>
+</body>
+</html>
